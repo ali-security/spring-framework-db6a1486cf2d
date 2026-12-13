@@ -15,15 +15,18 @@
  */
 package org.springframework.web.servlet.resource;
 
+import java.io.File;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
 
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
 import org.springframework.mock.web.test.MockHttpServletRequest;
@@ -172,6 +175,61 @@ public class PathResourceResolverTests {
 
 	private Resource getResource(String filePath) {
 		return new ClassPathResource("test/" + filePath, getClass());
+	}
+
+
+	@Test
+	public void getResourceChecksExistsBeforeIsReadable() throws IOException {
+		AtomicBoolean existsCalled = new AtomicBoolean();
+		AtomicBoolean canReadCalled = new AtomicBoolean();
+		File file = new File("/dev/my.txt") {
+			@Override
+			public boolean exists() {
+				existsCalled.set(true);
+				return false;
+			}
+			@Override
+			public boolean canRead() {
+				canReadCalled.set(true);
+				return false;
+			}
+		};
+		Resource location = new FileSystemResource("/dev/") {
+			@Override
+			public Resource createRelative(String relativePath) {
+				return new FileSystemResource(file);
+			}
+		};
+		assertThat(this.resolver.getResource("my.txt", location)).isNull();
+		assertThat(existsCalled).isTrue();
+		assertThat(canReadCalled).isFalse();
+	}
+
+	@Test
+	public void getResourceChecksIsReadableAfterExists() throws IOException {
+		AtomicBoolean existsCalled = new AtomicBoolean();
+		AtomicBoolean canReadCalled = new AtomicBoolean();
+		File file = new File("/dev/my.txt") {
+			@Override
+			public boolean exists() {
+				existsCalled.set(true);
+				return true;
+			}
+			@Override
+			public boolean canRead() {
+				canReadCalled.set(true);
+				return false;
+			}
+		};
+		Resource location = new FileSystemResource("/dev/") {
+			@Override
+			public Resource createRelative(String relativePath) {
+				return new FileSystemResource(file);
+			}
+		};
+		assertThat(this.resolver.getResource("my.txt", location)).isNull();
+		assertThat(existsCalled).isTrue();
+		assertThat(canReadCalled).isTrue();
 	}
 
 
