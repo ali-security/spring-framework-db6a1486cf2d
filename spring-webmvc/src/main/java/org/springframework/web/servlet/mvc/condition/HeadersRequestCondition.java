@@ -22,10 +22,11 @@ import java.util.Set;
 
 import javax.servlet.http.HttpServletRequest;
 
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.lang.Nullable;
 import org.springframework.util.ObjectUtils;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.cors.CorsUtils;
 
 /**
  * A logical conjunction (' && ') request condition that matches a request against
@@ -110,7 +111,7 @@ public final class HeadersRequestCondition extends AbstractRequestCondition<Head
 	@Override
 	@Nullable
 	public HeadersRequestCondition getMatchingCondition(HttpServletRequest request) {
-		if (CorsUtils.isPreFlightRequest(request)) {
+		if (isPreFlightRequest(request)) {
 			return PRE_FLIGHT_MATCH;
 		}
 		for (HeaderExpression expression : this.expressions) {
@@ -119,6 +120,20 @@ public final class HeadersRequestCondition extends AbstractRequestCondition<Head
 			}
 		}
 		return this;
+	}
+
+	/**
+	 * Whether the request is a CORS pre-flight request, i.e. an {@code OPTIONS}
+	 * request with both an {@code Origin} and an {@code Access-Control-Request-Method}
+	 * header.
+	 * <p>Mirrors the CVE-2020-5397 fix to
+	 * {@link org.springframework.web.cors.CorsUtils#isPreFlightRequest(HttpServletRequest)}
+	 * so that this check does not depend on a patched spring-web.
+	 */
+	private static boolean isPreFlightRequest(HttpServletRequest request) {
+		return (HttpMethod.OPTIONS.matches(request.getMethod()) &&
+				request.getHeader(HttpHeaders.ORIGIN) != null &&
+				request.getHeader(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD) != null);
 	}
 
 	/**
