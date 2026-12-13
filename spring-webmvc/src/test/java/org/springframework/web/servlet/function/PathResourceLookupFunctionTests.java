@@ -31,6 +31,9 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.mock.web.test.MockHttpServletRequest;
+import org.springframework.mock.web.test.MockServletContext;
+import org.springframework.util.StringUtils;
+import org.springframework.web.context.support.ServletContextResource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -155,6 +158,68 @@ public class PathResourceLookupFunctionTests {
 		// ... including encoded variants
 		assertThat(function.apply(request("/resources/%77eb-inf/web.xml"))).isEmpty();
 		assertThat(function.apply(request("/resources/%6Deta-inf/MANIFEST.MF"))).isEmpty();
+	}
+
+	@Test  // CVE-2024-38816
+	public void rejectsInvalidEncodedInputPath(@TempDir Path temporaryFolder) throws Exception {
+		Files.write(temporaryFolder.resolve("secret.txt"), "secret".getBytes(StandardCharsets.UTF_8));
+		Path locationFolder = Files.createDirectory(temporaryFolder.resolve("public"));
+		Files.write(locationFolder.resolve("response.txt"), "public".getBytes(StandardCharsets.UTF_8));
+
+		PathResourceLookupFunction function = new PathResourceLookupFunction("/resources/**",
+				new FileSystemResource(locationFolder.toString() + "/"));
+
+		assertThat(function.apply(request("/resources/response.txt"))).isPresent();
+
+		assertThat(function.apply(request("/resources/%2e%2e/secret.txt"))).isEmpty();
+		assertThat(function.apply(request("/resources/..%2Fsecret.txt"))).isEmpty();
+		assertThat(function.apply(request("/resources/%2e%2e%5csecret.txt"))).isEmpty();
+		assertThat(function.apply(request("/resources/%5c%2e%2e%5csecret.txt"))).isEmpty();
+		assertThat(function.apply(request("/resources/foo/%2e%2e/%2e%2e/secret.txt"))).isEmpty();
+
+		// Encoded separators followed by literal ".." segments: StringUtils#cleanPath
+		// cancels the ".." against the empty path segments, the file system does not
+		assertThat(function.apply(request("/resources/%2F%2F../secret.txt"))).isEmpty();
+		assertThat(function.apply(request("/resources/%2F%2F%2F../../secret.txt"))).isEmpty();
+		assertThat(function.apply(request("/resources/%5c/%5c/../../secret.txt"))).isEmpty();
+	}
+
+	@Test  // CVE-2024-38816
+	public void processesBackslashesAndDuplicateSlashes() throws Exception {
+		ClassPathResource location = new ClassPathResource("org/springframework/web/servlet/function/");
+		PathResourceLookupFunction function = new PathResourceLookupFunction("/resources/**", location);
+		File expected = new ClassPathResource("org/springframework/web/servlet/function/child/response.txt").getFile();
+
+		Optional<Resource> result = function.apply(request("/resources/child//response.txt"));
+		assertThat(result).isPresent();
+		assertThat(result.get().getFile()).isEqualTo(expected);
+
+		result = function.apply(request("/resources/child%5Cresponse.txt"));
+		assertThat(result).isPresent();
+		assertThat(result.get().getFile()).isEqualTo(expected);
+
+		assertThat(function.apply(request("/resources/child%5C..%5C..%5Cresponse.txt"))).isEmpty();
+	}
+
+	@Test  // CVE-2024-38816
+	public void servletContextResourceLocation(@TempDir Path temporaryFolder) throws Exception {
+		Files.write(temporaryFolder.resolve("secret.txt"), "secret".getBytes(StandardCharsets.UTF_8));
+		Path locationFolder = Files.createDirectory(temporaryFolder.resolve("public"));
+		Files.write(locationFolder.resolve("response.txt"), "public".getBytes(StandardCharsets.UTF_8));
+
+		MockServletContext servletContext = new MockServletContext(
+				StringUtils.trimTrailingCharacter(temporaryFolder.toUri().toString(), '/'));
+		PathResourceLookupFunction function = new PathResourceLookupFunction("/resources/**",
+				new ServletContextResource(servletContext, "/public/"));
+
+		Optional<Resource> result = function.apply(request("/resources/response.txt"));
+		assertThat(result).isPresent();
+		assertThat(result.get()).isInstanceOf(ServletContextResource.class);
+		assertThat(((ServletContextResource) result.get()).getPath()).isEqualTo("/public/response.txt");
+
+		assertThat(function.apply(request("/resources/%2e%2e/secret.txt"))).isEmpty();
+		assertThat(function.apply(request("/resources/..%2Fsecret.txt"))).isEmpty();
+		assertThat(function.apply(request("/resources/%2F%2F../secret.txt"))).isEmpty();
 	}
 
 	private ServerRequest request(String requestUri) {
